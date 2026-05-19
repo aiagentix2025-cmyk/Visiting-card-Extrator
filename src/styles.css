@@ -50,10 +50,23 @@ h2 {
 }
 
 .subtle,
-.status {
+.status,
+.engine-status {
   color: #60717f;
   font-size: 13px;
   line-height: 1.45;
+}
+
+.engine-status {
+  margin-top: 2px;
+}
+
+.engine-status.warning {
+  color: #9a6315;
+}
+
+.engine-status.ready {
+  color: #3f7d45;
 }
 
 .drop-zone {

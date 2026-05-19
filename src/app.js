@@ -19,6 +19,7 @@ const elements = {
   fileInput: document.querySelector("#fileInput"),
   batchIdInput: document.querySelector("#batchIdInput"),
   extractorSelect: document.querySelector("#extractorSelect"),
+  engineStatus: document.querySelector("#engineStatus"),
   statusText: document.querySelector("#statusText"),
   leadTableHead: document.querySelector("#leadTableHead"),
   leadTableBody: document.querySelector("#leadTableBody"),
@@ -36,6 +37,9 @@ const elements = {
 };
 
 elements.batchIdInput.value = `batch-${new Date().toISOString().slice(0, 10)}-${Math.random().toString(36).slice(2, 6)}`;
+const runtime = { health: null };
+
+initializeRuntime();
 
 elements.fileInput.addEventListener("change", async (event) => {
   await processFiles([...event.target.files]);
@@ -79,6 +83,7 @@ elements.clearButton.addEventListener("click", () => {
 async function processFiles(inputFiles) {
   if (!inputFiles.length) return;
   setStatus("Preparing upload batch...");
+  await ensureExtractorReady();
 
   const files = await expandInputFiles(inputFiles);
   if (!files.length) {
@@ -173,8 +178,41 @@ async function processFiles(inputFiles) {
 
   refreshDuplicates();
   const splitCount = assets.length - files.length;
-  setStatus(`Processed ${assets.length} card${assets.length === 1 ? "" : "s"} from ${files.length} upload${files.length === 1 ? "" : "s"}${splitCount > 0 ? `, including ${splitCount} cropped card${splitCount === 1 ? "" : "s"}` : ""}. Review low-confidence and duplicate rows before export.`);
+  const failedCount = state.leads.filter((lead) => lead.source_batch_id === sourceBatchId && /Extraction failed|OCR engine|Groq Vision|GROQ_API_KEY/i.test(lead.notes)).length;
+  setStatus(`Processed ${assets.length} card${assets.length === 1 ? "" : "s"} from ${files.length} upload${files.length === 1 ? "" : "s"}${splitCount > 0 ? `, including ${splitCount} cropped card${splitCount === 1 ? "" : "s"}` : ""}${failedCount ? `. ${failedCount} extraction failure${failedCount === 1 ? "" : "s"} need engine setup.` : ""}. Review low-confidence and duplicate rows before export.`);
   render();
+}
+
+async function initializeRuntime() {
+  try {
+    runtime.health = await apiJson("/api/health");
+    if (runtime.health.groq_enabled) {
+      elements.engineStatus.textContent = "Production vision extractor is ready.";
+      elements.engineStatus.className = "engine-status ready";
+      return;
+    }
+    if (elements.extractorSelect.value === "groq") elements.extractorSelect.value = "ocr";
+    elements.engineStatus.textContent = "No server vision key detected. Switched to local OCR fallback.";
+    elements.engineStatus.className = "engine-status warning";
+  } catch (error) {
+    elements.extractorSelect.value = "ocr";
+    elements.engineStatus.textContent = `Backend readiness check failed: ${error.message}`;
+    elements.engineStatus.className = "engine-status warning";
+  }
+}
+
+async function ensureExtractorReady() {
+  if (!runtime.health) {
+    try {
+      runtime.health = await apiJson("/api/health");
+    } catch {
+      runtime.health = { groq_enabled: false };
+    }
+  }
+  if (elements.extractorSelect.value === "groq" && !runtime.health.groq_enabled) {
+    elements.extractorSelect.value = "ocr";
+    setStatus("Production vision extractor needs GROQ_API_KEY. Using local OCR fallback for this batch.");
+  }
 }
 
 function refreshDuplicates() {
