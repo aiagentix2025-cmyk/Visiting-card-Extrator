@@ -51,12 +51,16 @@ document.querySelectorAll(".filter").forEach((button) => {
 });
 
 elements.approveAllButton.addEventListener("click", () => {
+  const changed = [];
   state.leads = state.leads.map((lead) => {
     if (lead.review_status === "pending" && !state.duplicateMatches.get(lead.lead_id)?.length) {
-      return { ...lead, review_status: "approved" };
+      const next = { ...lead, review_status: "approved", reviewed_at: new Date().toISOString() };
+      changed.push(next);
+      return next;
     }
     return lead;
   });
+  changed.forEach((lead) => persistLeadUpdate(lead));
   render();
 });
 
@@ -83,7 +87,9 @@ async function processFiles(inputFiles) {
   }
 
   const extractor = getExtractorAdapter(elements.extractorSelect.value);
-  const sourceBatchId = elements.batchIdInput.value.trim() || `batch-${Date.now()}`;
+  const batch = await createBatch(elements.batchIdInput.value.trim() || `Batch ${new Date().toISOString().slice(0, 10)}`);
+  const sourceBatchId = batch.id;
+  elements.batchIdInput.value = batch.name;
   const assets = [];
 
   for (let index = 0; index < files.length; index += 1) {
@@ -96,12 +102,23 @@ async function processFiles(inputFiles) {
     }
   }
 
+  const uploadedParents = new WeakMap();
   for (let index = 0; index < assets.length; index += 1) {
     const asset = assets[index];
     const file = asset.file;
-    const sourceFileId = crypto.randomUUID();
-    const sourceImageUrl = createAssetUrl(file);
-    const parentImageUrl = asset.parentFile && asset.parentFile !== file ? createAssetUrl(asset.parentFile) : sourceImageUrl;
+    const parentUpload = await uploadParentIfNeeded(asset, sourceBatchId, uploadedParents);
+    const upload = await uploadCardFile({
+      file,
+      batchId: sourceBatchId,
+      parentFileId: parentUpload?.id || "",
+      cropIndex: asset.cropIndex,
+      cropCount: asset.cropCount,
+      cropBounds: asset.cropBounds,
+      isCroppedCard: Boolean(asset.wasSegmented)
+    });
+    const sourceFileId = upload.id;
+    const sourceImageUrl = upload.source_image_url;
+    const parentImageUrl = parentUpload?.source_image_url || sourceImageUrl;
     setStatus(`Extracting ${index + 1} of ${assets.length}: ${file.name}`);
     try {
       const extraction = await extractor.extract(file);
@@ -121,6 +138,7 @@ async function processFiles(inputFiles) {
       state.leads.push(lead);
       state.filesByLeadId.set(lead.lead_id, file);
       state.selectedLeadId = lead.lead_id;
+      await saveLead(lead);
     } catch (error) {
       const lead = normalizeExtraction({
         extraction: {
@@ -149,6 +167,7 @@ async function processFiles(inputFiles) {
       });
       state.leads.push(lead);
       state.filesByLeadId.set(lead.lead_id, file);
+      await saveLead(lead);
     }
   }
 
@@ -239,15 +258,19 @@ function rowHtml(lead) {
 }
 
 function updateLead(leadId, field, value) {
+  let changedLead = null;
   state.leads = state.leads.map((lead) => {
     if (lead.lead_id !== leadId) return lead;
     const next = { ...lead, [field]: value };
     if (field !== "review_status" && next.review_status === "approved") next.review_status = "pending";
+    if (field === "review_status" && value === "approved") next.reviewed_at = new Date().toISOString();
+    changedLead = next;
     return next;
   });
   refreshDuplicates();
   renderCounts();
   renderPreview();
+  if (changedLead) persistLeadUpdate(changedLead);
 }
 
 function renderPreview() {
@@ -292,15 +315,87 @@ function exportLeads(kind) {
   setStatus(`Exported ${approved.length} approved lead${approved.length === 1 ? "" : "s"}.`);
 }
 
-function createAssetUrl(file) {
-  const url = URL.createObjectURL(file);
-  state.objectUrls.add(url);
-  return url;
-}
-
 function revokeAssetUrls() {
   for (const url of state.objectUrls) URL.revokeObjectURL(url);
   state.objectUrls.clear();
+}
+
+async function createBatch(name) {
+  const payload = await apiJson("/api/batches", {
+    method: "POST",
+    body: {
+      name,
+      extractor_provider: elements.extractorSelect.value,
+      client_id: "local-client"
+    }
+  });
+  return payload.batch;
+}
+
+async function uploadParentIfNeeded(asset, batchId, uploadedParents) {
+  if (!asset.wasSegmented || !asset.parentFile || asset.parentFile === asset.file) return null;
+  if (uploadedParents.has(asset.parentFile)) return uploadedParents.get(asset.parentFile);
+  const upload = await uploadCardFile({
+    file: asset.parentFile,
+    batchId,
+    parentFileId: "",
+    cropIndex: 1,
+    cropCount: asset.cropCount,
+    cropBounds: null,
+    isCroppedCard: false
+  });
+  uploadedParents.set(asset.parentFile, upload);
+  return upload;
+}
+
+async function uploadCardFile({ file, batchId, parentFileId, cropIndex, cropCount, cropBounds, isCroppedCard }) {
+  const payload = await apiJson("/api/card-files", {
+    method: "POST",
+    body: {
+      client_id: "local-client",
+      batch_id: batchId,
+      parent_file_id: parentFileId,
+      source_file_name: file.name,
+      mime_type: file.type,
+      data_url: await fileToDataUrl(file),
+      crop_index: cropIndex,
+      crop_count: cropCount,
+      crop_bounds: cropBounds,
+      is_cropped_card: isCroppedCard
+    }
+  });
+  return payload.card_file;
+}
+
+async function saveLead(lead) {
+  await apiJson("/api/leads", { method: "POST", body: { lead } });
+}
+
+function persistLeadUpdate(lead) {
+  apiJson(`/api/leads/${encodeURIComponent(lead.lead_id)}`, {
+    method: "PATCH",
+    body: { lead }
+  }).catch((error) => setStatus(`Saved locally in the table, but backend update failed: ${error.message}`));
+}
+
+async function apiJson(path, { method = "GET", body } = {}) {
+  const response = await fetch(path, {
+    method,
+    headers: body ? { "Content-Type": "application/json" } : undefined,
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || `Request failed: ${response.status}`);
+  return payload;
+}
+
+function fileToDataUrl(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result || ""));
+    reader.onerror = () => reject(new Error(`Could not read ${file.name}.`));
+    reader.readAsDataURL(file);
+  });
 }
 
 function setStatus(message) {
