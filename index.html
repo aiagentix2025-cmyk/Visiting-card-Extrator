@@ -1,0 +1,103 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Visiting Card Lead Extractor</title>
+    <link rel="stylesheet" href="./src/styles.css" />
+  </head>
+  <body>
+    <div class="app-shell">
+      <aside class="sidebar">
+        <div>
+          <h1>Card Leads</h1>
+          <p class="subtle">Upload cards, review extracted leads, export Excel.</p>
+        </div>
+
+        <label class="drop-zone" for="fileInput">
+          <span class="drop-title">Upload cards</span>
+          <span class="drop-copy">JPG, PNG, PDF, ZIP, or one photo containing many cards</span>
+          <input id="fileInput" type="file" multiple accept=".jpg,.jpeg,.png,.webp,.pdf,.zip,image/*,application/pdf,application/zip" />
+        </label>
+
+        <details class="advanced">
+          <summary>Batch settings</summary>
+          <div class="controls">
+          <label>
+            Batch name
+            <input id="batchIdInput" type="text" />
+          </label>
+          <label>
+            Extraction engine
+            <select id="extractorSelect">
+              <option value="groq">Production vision extractor</option>
+              <option value="ocr">Local browser OCR fallback</option>
+            </select>
+          </label>
+          </div>
+        </details>
+
+        <div class="summary-grid">
+          <div><strong id="totalCount">0</strong><span>Total</span></div>
+          <div><strong id="approvedCount">0</strong><span>Approved</span></div>
+          <div><strong id="reviewCount">0</strong><span>Needs review</span></div>
+          <div><strong id="duplicateCount">0</strong><span>Duplicates</span></div>
+        </div>
+
+        <div class="actions">
+          <button id="approveAllButton" type="button">Approve clear rows</button>
+          <button id="exportExcelButton" type="button">Export Excel</button>
+          <button id="exportCsvButton" type="button" class="secondary">Export CSV</button>
+          <button id="clearButton" type="button" class="danger">Clear batch</button>
+        </div>
+
+        <p id="statusText" class="status">Ready. Each exported row keeps a link to its source card image.</p>
+      </aside>
+
+      <main class="workspace">
+        <section class="preview-pane">
+          <div class="section-header">
+            <div>
+              <h2>Review</h2>
+              <p id="selectedMeta" class="subtle">Upload a batch to begin.</p>
+            </div>
+            <span id="selectedBadge" class="badge">No card</span>
+          </div>
+          <div id="previewSurface" class="preview-surface">
+            <div class="empty-state">Original card preview appears here.</div>
+          </div>
+        </section>
+
+        <section class="table-pane">
+          <div class="section-header">
+            <div>
+              <h2>Leads</h2>
+              <p class="subtle">Edit fields, approve records, and resolve duplicates before export.</p>
+            </div>
+            <div class="filter-group" role="group" aria-label="Lead filters">
+              <button class="filter active" data-filter="all" type="button">All</button>
+              <button class="filter" data-filter="needs_review" type="button">Review</button>
+              <button class="filter" data-filter="duplicate" type="button">Duplicates</button>
+              <button class="filter" data-filter="approved" type="button">Approved</button>
+            </div>
+          </div>
+
+          <div class="table-wrap">
+            <table>
+              <thead>
+                <tr id="leadTableHead"></tr>
+              </thead>
+              <tbody id="leadTableBody">
+                <tr>
+                  <td class="empty-row">No leads yet.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </section>
+      </main>
+    </div>
+
+    <script type="module" src="./src/app.js"></script>
+  </body>
+</html>
